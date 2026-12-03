@@ -179,9 +179,21 @@ var LIBRARY_ROUTES = {
   relocate: "artifacts.relocate",
   /**
    * `POST { id, session }` ({@link AssignArtifactRequest}): an artifact no session owns goes to that online session,
-   * which gets what was sent from it meanwhile. The person's call only.
+   * which gets what was sent from it meanwhile, or to a session `GET harnesses` lists as `recent`, which is woken for
+   * it first. With `move: true` the artifact may have an owner, which it leaves. The person's call only.
    */
   assign: "artifacts.assign",
+  /**
+   * `POST { id, adapter, text?, model?, effort? }` ({@link StartSessionRequest}): a connected app whose adapter declares
+   * `caps.sessions.start` starts a new session for an artifact no session owns (`session.start`). The person's call only.
+   */
+  start: "artifacts.start",
+  /**
+   * `GET ?adapter=<id>`: the models a new session of that connected app can run on (`SessionModelsResult`, from the
+   * adapter's `session.models`). `{ models: [] }` for an adapter whose caps do not declare `sessions.models`, or that
+   * did not answer: the person then starts the session on the app's default.
+   */
+  sessionModels: "harnesses.models",
   update: "artifacts.update",
   duplicate: "artifacts.duplicate",
   delete: "artifacts.delete",
@@ -271,7 +283,7 @@ var HARNESS_PATH = "/__harness";
 var HARNESS_SUBPROTOCOL = "open-artifact-harness";
 var PROTOCOL_MIN = 1;
 var PROTOCOL_MAX = 1;
-var HARNESS_FEATURES = Object.freeze(["hello.profile", "embed.origins", "shell.command", "shell.event", "view.context", "wake.from", "wake.drafted", "wake.session", "skill.get", "commands.list", "session.may", "tools.actions", "quickstart.steps", "types.remote", "hello.runtime", "runtime.update", "types.source", "view.open", "inbox.return", "wake.request.parts", "sample.create", "mcp.proxy", "wake.held"]);
+var HARNESS_FEATURES = Object.freeze(["hello.profile", "embed.origins", "shell.command", "shell.event", "view.context", "wake.from", "wake.drafted", "wake.session", "skill.get", "commands.list", "session.may", "tools.actions", "quickstart.steps", "types.remote", "hello.runtime", "runtime.update", "types.source", "view.open", "inbox.return", "wake.request.parts", "sample.create", "mcp.proxy", "wake.held", "session.start", "session.models"]);
 var RPC_ERRORS = {
   parse: -32700,
   methodNotFound: -32601,
@@ -281,6 +293,7 @@ var RPC_ERRORS = {
 function rpcErrorCode(code) {
   return code === "parse_error" ? RPC_ERRORS.parse : code === "method_not_found" ? RPC_ERRORS.methodNotFound : code === "invalid_argument" ? RPC_ERRORS.invalidParams : RPC_ERRORS.server;
 }
+var RECENT_SESSION_WINDOW_MS = 24 * 60 * 6e4;
 
 // packages/protocol/src/wake.ts
 var COMMENT_HEADER = "[Artifact comment sent to agent]";
@@ -1933,7 +1946,7 @@ import { join as join3, resolve as resolve3 } from "node:path";
 // packages/harness-kit/package.json
 var package_default = {
   name: "@open-artifact/harness-kit",
-  version: "0.21.1",
+  version: "0.21.2",
   private: true,
   type: "module",
   description: "The SDK an agent app uses to integrate Open Artifact: find or start the local daemon, hold a Harness API connection that reconnects, register the tools, take comment wakes and page opens, and follow the artifacts its sessions make.",
@@ -1943,7 +1956,7 @@ var package_default = {
     "./embed": "./src/embed/index.ts"
   },
   dependencies: {
-    "@open-artifact/protocol": "0.21.1"
+    "@open-artifact/protocol": "0.21.2"
   },
   sideEffects: false,
   engines: {
@@ -2168,6 +2181,8 @@ function capsOf(options) {
   else delete caps.sample;
   if (options.mcp) caps.mcp = true;
   else delete caps.mcp;
+  if (options.startSession) caps.sessions = options.sessionModels ? { start: true, models: true } : { start: true };
+  else delete caps.sessions;
   return caps;
 }
 function profileOf(options, caps) {
@@ -2328,6 +2343,31 @@ async function createHarness(options) {
       rounds.delete(id);
     }
   };
+  const startSession = async (params) => {
+    const artifact = params?.artifact;
+    try {
+      const picked = (value) => typeof value === "string" && value ? value : void 0;
+      const model = picked(params?.model);
+      const effort = model ? picked(params?.effort) : void 0;
+      const answer = await options.startSession({ text: String(params?.text ?? ""), artifact, ...model ? { model } : {}, ...effort ? { effort } : {} });
+      if (answer === false) return { started: false };
+      const session = answer && typeof answer.session === "string" && answer.session ? answer.session : void 0;
+      const workspace = answer && typeof answer.workspace === "string" && answer.workspace ? answer.workspace : void 0;
+      return { started: true, ...session ? { session } : {}, ...workspace ? { workspace } : {} };
+    } catch (error) {
+      log(`open-artifact session.start for ${artifact?.url ?? "an artifact"}: ${error?.message ?? error}`);
+      return { started: false };
+    }
+  };
+  const sessionModels = async () => {
+    try {
+      const answer = await options.sessionModels();
+      return answer && typeof answer === "object" && Array.isArray(answer.models) ? answer : { models: [] };
+    } catch (error) {
+      log(`open-artifact session.models: ${error?.message ?? error}`);
+      return { models: [] };
+    }
+  };
   const lender = options.mcp ? mcpLender(options.mcp, log) : null;
   const known = /* @__PURE__ */ new Map();
   let since = Date.now();
@@ -2429,6 +2469,8 @@ async function createHarness(options) {
       ...options.wake ? { "wake.deliver": (params) => wake(params) } : {},
       ...options.sample ? { "sample.create": sampleCreate } : {},
       ...lender ? lender.handlers : {},
+      ...options.startSession ? { "session.start": startSession } : {},
+      ...options.startSession && options.sessionModels ? { "session.models": sessionModels } : {},
       "shell.event": (params) => {
         emit("shell", params);
         return { ok: true };
@@ -2889,9 +2931,9 @@ function createWorker(orca, deps) {
   function connection(name) {
     let slot = connections.get(name);
     if (slot) return slot;
-    slot = { name, harness: null, ready: null };
+    slot = { name, harness: null };
     connections.set(name, slot);
-    slot.ready = Promise.resolve().then(
+    void Promise.resolve().then(
       () => deps.createHarness({
         harness: name,
         wake: (params) => wake(name, params),
@@ -2905,7 +2947,7 @@ function createWorker(orca, deps) {
       (made) => {
         if (stopped || connections.get(name) !== slot) {
           made.close();
-          return null;
+          return;
         }
         slot.harness = made;
         daemonError = null;
@@ -2914,14 +2956,12 @@ function createWorker(orca, deps) {
         for (const entry of entries.values()) if (entry.harness === name) void attach(entry);
         log(`connected as ${name}`);
         void postStatus();
-        return made;
       },
       (error) => {
         if (connections.get(name) === slot) connections.delete(name);
         daemonError = message(error);
         log(`could not connect as ${name}: ${daemonError}`);
         void postStatus();
-        return null;
       }
     );
     return slot;
@@ -2933,17 +2973,19 @@ function createWorker(orca, deps) {
   }
   const featuresOf = (name) => connections.get(name)?.harness?.features ?? [];
   async function attach(entry) {
-    const slot = connection(entry.harness);
-    const made = slot.harness ?? await slot.ready;
+    const made = connection(entry.harness).harness;
     if (!made || entries.get(entry.key) !== entry) return;
+    const status2 = sessionStatus(entry.state);
     try {
       const { inbox } = await made.attach({
         session: entry.session,
         workspace: entry.workspace,
         ...entry.title ? { title: entry.title } : {},
-        status: sessionStatus(entry.state)
+        status: status2
       });
+      if (entries.get(entry.key) !== entry) return;
       entry.attached = true;
+      if (status2 !== sessionStatus(entry.state)) restate(entry);
       if (inbox.length) log(`${inbox.length} message(s) for ${entry.key} stay in its inbox`);
     } catch (error) {
       log(`attach ${entry.key}: ${message(error)}`);
