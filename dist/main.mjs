@@ -1933,7 +1933,7 @@ import { join as join3, resolve as resolve3 } from "node:path";
 // packages/harness-kit/package.json
 var package_default = {
   name: "@open-artifact/harness-kit",
-  version: "0.21.0",
+  version: "0.21.1",
   private: true,
   type: "module",
   description: "The SDK an agent app uses to integrate Open Artifact: find or start the local daemon, hold a Harness API connection that reconnects, register the tools, take comment wakes and page opens, and follow the artifacts its sessions make.",
@@ -1943,7 +1943,7 @@ var package_default = {
     "./embed": "./src/embed/index.ts"
   },
   dependencies: {
-    "@open-artifact/protocol": "0.21.0"
+    "@open-artifact/protocol": "0.21.1"
   },
   sideEffects: false,
   engines: {
