@@ -847,7 +847,9 @@ var LATER_ITEMS = [
   yours now, and its comments come to you from then on. What was sent from its page meanwhile comes along, starting
   with a line that says why you have it. When that line says the person made it or picked you for it, call
   \`Artifact {action: "adopt", url}\` first for its type's instructions, unless you just did. One started blank may
-  already hold the person's own writing: read it before you change it, and revise rather than replace.`,
+  already hold the person's own writing: read it before you change it, and revise rather than replace. When adopt
+  answers that there is no such artifact, the message came from an Open Artifact app on another home: do not adopt its
+  folder (that app would not see your changes); tell the person in one line.`,
   "Delete an artifact, or adopt one that another session owns, only when the person asks. Deleting keeps its folder: tell them so."
 ];
 var NEW_TYPE_TEXT = `## A new type: \`/{{command}} new-type\`
@@ -1931,7 +1933,7 @@ import { join as join3, resolve as resolve3 } from "node:path";
 // packages/harness-kit/package.json
 var package_default = {
   name: "@open-artifact/harness-kit",
-  version: "0.20.0",
+  version: "0.21.0",
   private: true,
   type: "module",
   description: "The SDK an agent app uses to integrate Open Artifact: find or start the local daemon, hold a Harness API connection that reconnects, register the tools, take comment wakes and page opens, and follow the artifacts its sessions make.",
@@ -1941,7 +1943,7 @@ var package_default = {
     "./embed": "./src/embed/index.ts"
   },
   dependencies: {
-    "@open-artifact/protocol": "0.20.0"
+    "@open-artifact/protocol": "0.21.0"
   },
   sideEffects: false,
   engines: {
@@ -2649,13 +2651,14 @@ async function createHarness(options) {
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { delimiter, dirname, join as join4 } from "node:path";
+import { posix, win32 } from "node:path";
 function names(platform) {
   if (platform === "win32") return ["orca.exe"];
   if (platform === "linux") return ["orca", "orca-ide"];
   return ["orca"];
 }
 function cliCandidates({ setting = "", env = process.env, platform = process.platform, execPath = process.execPath, resourcesPath = process.resourcesPath, home = homedir2() } = {}) {
+  const { delimiter, dirname, join: join4 } = platform === "win32" ? win32 : posix;
   const list = [];
   const add = (path) => {
     if (path && !list.includes(path)) list.push(path);
