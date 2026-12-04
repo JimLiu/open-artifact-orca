@@ -351,6 +351,9 @@ function wakeSourceOf(source, text) {
 var TYPES_PUBLISH_POLICIES = Object.freeze(["off", "admins", "members"]);
 var SITE_TYPE_VISIBILITIES = Object.freeze(["private", "site", "link"]);
 
+// packages/protocol/src/share.ts
+var WEB_SHARE_PREVIEW_MAX_BYTES = 1 << 20;
+
 // packages/protocol/src/shell.ts
 var MAX_CLIPBOARD_BYTES = 64 * 1024 * 1024;
 
@@ -855,6 +858,11 @@ var LATER_ITEMS = [
   `Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
   \`open-artifact publish\`, \`unpublish\` or \`remote\` commands, or call the daemon for them; ask the person, who does it
   from the Share panel or their own terminal.`,
+  `Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
+  \`open-artifact share\` and \`open-artifact account login\` refuse inside your session. When they want a web link, open
+  the Share panel for them (\`panel: "share"\`, its "Anyone with the link" section) or tell them to run
+  \`open-artifact share <id>\` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
+  \`web_share\` says so; tell the person.`,
   `**An artifact no session owns** (the person made it on the home page, or opened its folder) belongs to the first
   session that writes it through the tools (files, rows, a type action that writes): that result's \`notes\` say it is
   yours now, and its comments come to you from then on. What was sent from its page meanwhile comes along, starting
@@ -1946,7 +1954,7 @@ import { join as join3, resolve as resolve3 } from "node:path";
 // packages/harness-kit/package.json
 var package_default = {
   name: "@open-artifact/harness-kit",
-  version: "0.21.2",
+  version: "0.22.0",
   private: true,
   type: "module",
   description: "The SDK an agent app uses to integrate Open Artifact: find or start the local daemon, hold a Harness API connection that reconnects, register the tools, take comment wakes and page opens, and follow the artifacts its sessions make.",
@@ -1956,7 +1964,7 @@ var package_default = {
     "./embed": "./src/embed/index.ts"
   },
   dependencies: {
-    "@open-artifact/protocol": "0.21.2"
+    "@open-artifact/protocol": "0.22.0"
   },
   sideEffects: false,
   engines: {
